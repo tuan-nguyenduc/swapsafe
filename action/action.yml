@@ -136,6 +136,10 @@ runs:
         INPUT_FAIL: ${{ inputs.fail }}
       run: |
         set -uo pipefail
+        # GitHub runs a composite step with bash -e, and swapsafe exits 2 on
+        # purpose when it finds something. Without this the script dies at the
+        # pipeline below and never writes its outputs.
+        set +e
 
         args=(run
           --baseline "$INPUT_BASELINE"
