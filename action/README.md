@@ -3,13 +3,13 @@
 Runs swapsafe against two endpoints and fails the build when the Gateway
 answers differently from ingress-nginx.
 
-Needs swapsafe v0.1.4 or newer, which is where `--output <format>=<file>`
+Needs swapsafe v0.1.5 or newer, which is where `--output <format>=<file>`
 arrived.
 
 ```yaml
-- uses: tuan-nguyenduc/swapsafe/action@v0.1.4
+- uses: tuan-nguyenduc/swapsafe/action@v0.1.5
   with:
-    version: v0.1.4                       # pin it
+    version: v0.1.5                       # pin it
     baseline: 203.0.113.10
     candidate: 203.0.113.20
     ingress-file: manifests/ingress.yaml
@@ -40,16 +40,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: tuan-nguyenduc/swapsafe/action@v0.1.4
+      - uses: tuan-nguyenduc/swapsafe/action@v0.1.5
         id: swapsafe
-        continue-on-error: true          # let the upload run before we fail
         with:
-          version: v0.1.4
+          version: v0.1.5
           baseline: ${{ vars.INGRESS_NGINX_ADDRESS }}
           candidate: ${{ vars.GATEWAY_ADDRESS }}
           ingress-file: manifests/ingress.yaml
           httproute-file: manifests/httproute.yaml
           fail-on: major
+          fail: false                     # so the upload below runs, and so
+                                          # the outputs reach this workflow
 
       - uses: github/codeql-action/upload-sarif@v4
         if: always()
@@ -61,10 +62,15 @@ jobs:
         run: exit 1
 ```
 
-`continue-on-error` plus the explicit failure at the end is the part worth
-copying: without it, a run that finds something stops the job before the
-annotations are uploaded, and the reviewer sees a red build with nothing on
-the diff explaining it.
+`fail: false` plus the explicit failure at the end is the part worth copying,
+and the reason is a sharp edge in GitHub itself: **a composite action that
+fails does not pass its outputs out**, `continue-on-error` or not. Leave the
+action to fail on its own and `steps.swapsafe.outputs.exit-code` arrives
+empty, the SARIF never uploads, and the reviewer gets a red build with
+nothing on the diff explaining it.
+
+With no `fail: false`, the action fails the step itself, which is what you
+want when nothing downstream needs to run.
 
 ## Reading from a cluster
 
@@ -74,7 +80,7 @@ The runner needs a kubeconfig already in place — `azure/login` and
 ever lists Ingress and HTTPRoute.
 
 ```yaml
-- uses: tuan-nguyenduc/swapsafe/action@v0.1.4
+- uses: tuan-nguyenduc/swapsafe/action@v0.1.5
   with:
     baseline: ${{ vars.INGRESS_NGINX_ADDRESS }}
     candidate: ${{ vars.GATEWAY_ADDRESS }}
@@ -99,6 +105,7 @@ ever lists Ingress and HTTPRoute.
 | `fail-on` | `critical` | Severity that fails the step. |
 | `sarif-file` | `swapsafe.sarif` | Where the SARIF report is written. |
 | `junit-file` | | Where the JUnit report is written, if you want one. |
+| `fail` | `true` | Fail the step on findings. `false` keeps it green; read `exit-code` instead. |
 | `args` | | Extra flags, for anything not listed here. |
 
 ## Outputs

@@ -77,8 +77,10 @@ jobs:
 
       - id: swapsafe
         uses: $/action
-        continue-on-error: true
         with:
+          # Off, so the outputs reach the check below: GitHub drops a
+          # composite action's outputs when the action fails.
+          fail: false
           baseline: 127.0.0.1:18080
           candidate: 127.0.0.1:18081
           ingress-file: hack/demo/manifests.yaml

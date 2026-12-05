@@ -49,6 +49,13 @@ inputs:
   junit-file:
     description: Where to write the JUnit report. Empty to skip it.
     default: ""
+  fail:
+    description: >-
+      Fail the step when findings reach fail-on. Set it to false to keep the
+      step green and decide yourself from the exit-code output — GitHub does
+      not pass a composite action's outputs out when the action fails, so a
+      workflow that uploads the SARIF afterwards needs this off.
+    default: "true"
   args:
     description: Extra flags passed to swapsafe run, for anything not listed above.
     default: ""
@@ -126,6 +133,7 @@ runs:
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
         INPUT_JUNIT_FILE: ${{ inputs.junit-file }}
         INPUT_ARGS: ${{ inputs.args }}
+        INPUT_FAIL: ${{ inputs.fail }}
       run: |
         set -uo pipefail
 
@@ -162,4 +170,7 @@ runs:
           echo '```'
         } >> "$GITHUB_STEP_SUMMARY"
 
-        exit "$code"
+        if [ "$INPUT_FAIL" = true ]; then
+          exit "$code"
+        fi
+        exit 0

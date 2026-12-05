@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The Action gains a `fail` input. GitHub does not pass a composite action's outputs out when
+  the action fails, `continue-on-error` or not, so the documented workflow — fail, then upload
+  the SARIF — received an empty `exit-code` and never uploaded anything. With `fail: false` the
+  step stays green and the caller decides. Caught by running the Action in this repo's own CI.
+
 ## [0.1.4] - 2026-12-05
 
 Reports that land where people already look: JUnit for the test tab, SARIF for Code Scanning,
