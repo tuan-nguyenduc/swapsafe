@@ -19,7 +19,17 @@ import (
 const (
 	FormatTable = "table"
 	FormatJSON  = "json"
+	FormatJUnit = "junit"
+	FormatSARIF = "sarif"
 )
+
+// Options carries what a format needs beyond the results themselves.
+type Options struct {
+	// SourceFile is the manifest the objects were read from. SARIF needs
+	// somewhere in the repository to put its annotations; without it the
+	// findings have no place to land.
+	SourceFile string
+}
 
 // severityTokens lead the rows of the findings table, most severe first so a
 // prefix match never picks the shorter word.
@@ -29,15 +39,21 @@ var severityTokens = []string{
 }
 
 // Formats lists every supported --output value, for help text and validation.
-func Formats() []string { return []string{FormatTable, FormatJSON} }
+func Formats() []string {
+	return []string{FormatTable, FormatJSON, FormatJUnit, FormatSARIF}
+}
 
 // Write renders res in the named format.
-func Write(w io.Writer, format string, res api.Results) error {
+func Write(w io.Writer, format string, res api.Results, opts Options) error {
 	switch format {
 	case FormatTable:
 		return Table(w, res)
 	case FormatJSON:
 		return JSON(w, res)
+	case FormatJUnit:
+		return JUnit(w, res)
+	case FormatSARIF:
+		return SARIF(w, res, opts)
 	default:
 		return fmt.Errorf("unknown output format %q: want %s", format, strings.Join(Formats(), ", "))
 	}

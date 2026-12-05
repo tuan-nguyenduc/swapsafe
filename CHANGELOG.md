@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `--output junit` and `--output sarif`. JUnit maps a route to a suite, a probe to a test, a
+  difference to a failure and something unverifiable to a skip; each finding is its own test
+  case, because plenty of CI viewers show only the first failure of a test. SARIF puts each
+  finding on the manifest it came from so GitHub Code Scanning can annotate the pull request,
+  with fingerprints that stay put when the observed values change.
+
 ## [0.1.3] - 2026-11-21
 
 Body comparison, after a second round of findings from the same lab cluster. A response that

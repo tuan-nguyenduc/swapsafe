@@ -134,6 +134,22 @@ Hints:
 Exit code `0` when nothing reaches `--fail-on` (default `critical`), `1` when swapsafe could not
 finish, `2` when it finished and found something. That is the whole CI integration.
 
+`--output` takes `table`, `json`, `junit` or `sarif`, and can be repeated:
+
+```bash
+swapsafe run ... --output junit > swapsafe.xml     # your CI already renders this
+swapsafe run ... --output sarif > swapsafe.sarif   # GitHub Code Scanning
+```
+
+JUnit maps the run the way it actually happened: a route is a suite, a probe is a test, a
+difference is a failure, and something swapsafe could not verify is a skip rather than a pass.
+A probe that matched is a passing test, so a clean run shows what was checked instead of
+showing nothing.
+
+SARIF puts each finding on the manifest it came from, so a reviewer sees it as an annotation on
+the pull request rather than as a line in a job log. Upload it with
+`github/codeql-action/upload-sarif`.
+
 The table is coloured when it is going to a terminal, and plain when it is going anywhere else —
 a pipe, a file, a CI log. `NO_COLOR=1` turns it off everywhere.
 

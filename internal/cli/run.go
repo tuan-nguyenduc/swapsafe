@@ -59,8 +59,9 @@ func newRunCommand() *cobra.Command {
 				return err
 			}
 
+			reportOpts := report.Options{SourceFile: in.ingressFile}
 			for _, format := range outputs {
-				if err := report.Write(cmd.OutOrStdout(), format, res); err != nil {
+				if err := report.Write(cmd.OutOrStdout(), format, res, reportOpts); err != nil {
 					return err
 				}
 			}
