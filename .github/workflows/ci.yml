@@ -54,6 +54,58 @@ jobs:
         with:
           go-version-file: go.mod
 
+  action:
+    # Exercises the composite action the way a user gets it: the published
+    # release, downloaded and checksum-checked. The jobs above test the code
+    # in this commit; this one tests the plumbing around it.
+    name: action (latest release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start the demo endpoints
+        run: |
+          python3 hack/demo/servers.py &
+          for _ in $(seq 1 30); do
+            if (exec 3<>/dev/tcp/127.0.0.1/18081) 2>/dev/null; then exit 0; fi
+            sleep 1
+          done
+          echo "the demo endpoints never came up" >&2
+          exit 1
+
+      - id: swapsafe
+        uses: $/action
+        continue-on-error: true
+        with:
+          baseline: 127.0.0.1:18080
+          candidate: 127.0.0.1:18081
+          ingress-file: hack/demo/manifests.yaml
+          httproute-file: hack/demo/manifests.yaml
+          sarif-file: swapsafe.sarif
+          junit-file: swapsafe.xml
+
+      - name: Check what the action produced
+        env:
+          EXIT_CODE: ${{ steps.swapsafe.outputs.exit-code }}
+          SARIF_FILE: ${{ steps.swapsafe.outputs.sarif-file }}
+        run: |
+          set -euo pipefail
+
+          # The demo fixtures contain routes that differ on purpose, so a
+          # clean exit would mean the action ran nothing.
+          if [ "$EXIT_CODE" != 2 ]; then
+            echo "exit code was '$EXIT_CODE', want 2" >&2
+            exit 1
+          fi
+
+          jq -e '.runs[0].results | length > 0' "$SARIF_FILE" > /dev/null
+          jq -e '.runs[0].tool.driver.name == "swapsafe"' "$SARIF_FILE" > /dev/null
+          grep -q '<testsuites' swapsafe.xml
+
+          echo "action produced $(jq '.runs[0].results | length' "$SARIF_FILE") sarif results"
+
   zizmor:
     name: zizmor (workflow audit)
     runs-on: ubuntu-latest
