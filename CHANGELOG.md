@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A GitHub Action in `action/`, with an example workflow. It downloads the release, checks it
+  against `checksums.txt` before running it, writes SARIF for Code Scanning and JUnit for the
+  test tab, and leaves uploading the SARIF to the caller so it never needs
+  `security-events: write` of its own.
+- `--output` may name a file per format: `--output table --output sarif=out.sarif`. Repeating
+  the flag only meant something if the formats could go somewhere other than the same stdout,
+  and running twice to get two formats would double the load on the endpoints.
 - `--output junit` and `--output sarif`. JUnit maps a route to a suite, a probe to a test, a
   difference to a failure and something unverifiable to a skip; each finding is its own test
   case, because plenty of CI viewers show only the first failure of a test. SARIF puts each

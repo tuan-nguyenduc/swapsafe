@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -185,5 +186,95 @@ func TestInputNeedsASource(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "from-cluster") {
 		t.Errorf("the error does not mention reading from a cluster: %v", err)
+	}
+}
+
+func TestParseOutputs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		values  []string
+		want    []sink
+		wantErr string
+	}{
+		{name: "plain format", values: []string{"table"}, want: []sink{{format: "table"}}},
+		{
+			name:   "a format may name a file",
+			values: []string{"sarif=out.sarif"},
+			want:   []sink{{format: "sarif", path: "out.sarif"}},
+		},
+		{
+			name:   "one to the terminal, one to a file",
+			values: []string{"table", "sarif=out.sarif"},
+			want:   []sink{{format: "table"}, {format: "sarif", path: "out.sarif"}},
+		},
+		{
+			name:   "the same format twice is fine with different files",
+			values: []string{"json=a.json", "json=b.json"},
+			want:   []sink{{format: "json", path: "a.json"}, {format: "json", path: "b.json"}},
+		},
+		{name: "unknown format", values: []string{"yaml"}, wantErr: "want table"},
+		{name: "unknown format with a file", values: []string{"yaml=o.yaml"}, wantErr: "want table"},
+		{
+			// Two reports interleaved on stdout is not a report.
+			name:    "two formats cannot share stdout",
+			values:  []string{"table", "table"},
+			wantErr: "cannot share stdout",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := parseOutputs(tt.values)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want one containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseOutputs: %v", err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("parseOutputs(%v) = %+v, want %+v", tt.values, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunWritesEachOutputToItsOwnFile(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("same"))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	sarifPath := filepath.Join(dir, "out.sarif")
+	junitPath := filepath.Join(dir, "out.xml")
+	path := manifestFile(t)
+
+	out, err := execute(t, "run", "--baseline", srv.URL, "--candidate", srv.URL,
+		"--ingress-file", path, "--httproute-file", path, "--rate", "500",
+		"--output", "table", "--output", "sarif="+sarifPath, "--output", "junit="+junitPath)
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+
+	for _, p := range []string{sarifPath, junitPath} {
+		data, err := os.ReadFile(p) // #nosec G304 -- a path this test just made
+		if err != nil {
+			t.Fatalf("reading %s: %v", p, err)
+		}
+		if len(data) == 0 {
+			t.Errorf("%s is empty", p)
+		}
+	}
+	if strings.Contains(out, "<?xml") || strings.Contains(out, "$schema") {
+		t.Errorf("a file-bound format leaked onto the terminal:\n%s", out)
 	}
 }

@@ -2,6 +2,8 @@ package cli
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"slices"
 	"strings"
 
@@ -12,6 +14,57 @@ import (
 	"github.com/tuan-nguyenduc/swapsafe/internal/report"
 	api "github.com/tuan-nguyenduc/swapsafe/pkg/api/v1alpha1"
 )
+
+// sink is one --output value: a format, and where it goes.
+type sink struct {
+	format string
+	path   string // empty means stdout
+}
+
+// parseOutputs reads the --output values. Repeating the flag only means
+// something if each format can go somewhere of its own, so a value may name
+// a file: "sarif=swapsafe.sarif".
+func parseOutputs(values []string) ([]sink, error) {
+	var sinks []sink
+	seen := map[string]bool{}
+
+	for _, v := range values {
+		format, path, _ := strings.Cut(v, "=")
+		if !slices.Contains(report.Formats(), format) {
+			return nil, fmt.Errorf("--output %q: want %s, each optionally followed by =<file>",
+				v, strings.Join(report.Formats(), ", "))
+		}
+		if path == "" && seen[format] {
+			return nil, fmt.Errorf("--output %s given twice without a file; "+
+				"two formats cannot share stdout", format)
+		}
+		if path == "" {
+			seen[format] = true
+		}
+		sinks = append(sinks, sink{format: format, path: path})
+	}
+	return sinks, nil
+}
+
+// write renders to the sink's file, or to stdout when it names none.
+func (s sink) write(stdout io.Writer, res api.Results, opts report.Options) error {
+	if s.path == "" {
+		return report.Write(stdout, s.format, res, opts)
+	}
+
+	f, err := os.Create(s.path) // #nosec G304 -- the path is the user's own flag
+	if err != nil {
+		return fmt.Errorf("creating %s: %w", s.path, err)
+	}
+	if err := report.Write(f, s.format, res, opts); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("writing %s: %w", s.path, err)
+	}
+	return nil
+}
 
 func newRunCommand() *cobra.Command {
 	var (
@@ -42,10 +95,9 @@ func newRunCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("--fail-on: %w", err)
 			}
-			for _, format := range outputs {
-				if !slices.Contains(report.Formats(), format) {
-					return fmt.Errorf("--output %q: want %s", format, strings.Join(report.Formats(), ", "))
-				}
+			sinks, err := parseOutputs(outputs)
+			if err != nil {
+				return err
 			}
 
 			collected, err := in.collect(cmd.Context())
@@ -60,8 +112,8 @@ func newRunCommand() *cobra.Command {
 			}
 
 			reportOpts := report.Options{SourceFile: in.ingressFile}
-			for _, format := range outputs {
-				if err := report.Write(cmd.OutOrStdout(), format, res, reportOpts); err != nil {
+			for _, s := range sinks {
+				if err := s.write(cmd.OutOrStdout(), res, reportOpts); err != nil {
 					return err
 				}
 			}
@@ -81,7 +133,8 @@ func newRunCommand() *cobra.Command {
 	f.StringVar(&opts.Baseline, "baseline", "", "ingress-nginx address to connect to, e.g. 203.0.113.10")
 	f.StringVar(&opts.Candidate, "candidate", "", "Gateway address to connect to, e.g. 203.0.113.20")
 	f.StringSliceVar(&outputs, "output", []string{report.FormatTable},
-		"output format, repeatable: "+strings.Join(report.Formats(), ", "))
+		"output format, repeatable, and each may name a file: "+
+			strings.Join(report.Formats(), ", ")+"; for example --output table --output sarif=out.sarif")
 	f.StringVar(&failOn, "fail-on", string(api.SeverityCritical),
 		"exit 2 when a finding reaches this severity: critical, major, minor, info")
 	f.IntVar(&opts.Concurrency, "concurrency", prober.DefaultConcurrency, "requests in flight at once")

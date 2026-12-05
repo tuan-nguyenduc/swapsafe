@@ -1,0 +1,165 @@
+name: swapsafe
+description: >-
+  Verify that a Gateway API setup reproduces ingress-nginx behaviour, and fail
+  the build when it does not.
+author: tuan-nguyenduc
+branding:
+  icon: git-pull-request
+  color: green
+
+inputs:
+  version:
+    description: >-
+      Release to run, for example v0.1.3. The default follows the latest
+      release; pin it if you would rather the behaviour not move under you.
+    default: latest
+  baseline:
+    description: Address of the ingress-nginx endpoint, as a host, host:port or URL.
+    required: true
+  candidate:
+    description: Address of the Gateway endpoint, as a host, host:port or URL.
+    required: true
+  ingress-file:
+    description: YAML manifest holding the Ingress objects.
+    default: ""
+  httproute-file:
+    description: YAML manifest holding the HTTPRoute objects.
+    default: ""
+  from-cluster:
+    description: Read the objects from the cluster the runner is configured for.
+    default: "false"
+  namespace:
+    description: Namespace to read, when reading from a cluster.
+    default: ""
+  selector:
+    description: Label selector, when reading from a cluster.
+    default: ""
+  ingress-class:
+    description: Keep only Ingresses on this class.
+    default: ""
+  fail-on:
+    description: "Fail the step when a finding reaches this severity: critical, major, minor, info."
+    default: critical
+  sarif-file:
+    description: >-
+      Where to write the SARIF report. Upload it yourself with
+      github/codeql-action/upload-sarif, so this action never needs
+      security-events write.
+    default: swapsafe.sarif
+  junit-file:
+    description: Where to write the JUnit report. Empty to skip it.
+    default: ""
+  args:
+    description: Extra flags passed to swapsafe run, for anything not listed above.
+    default: ""
+  token:
+    description: Token used to look up the release. Only needs public read.
+    default: ${{ github.token }}
+
+outputs:
+  sarif-file:
+    description: Path to the SARIF report.
+    value: ${{ steps.run.outputs.sarif-file }}
+  exit-code:
+    description: "0 when clean, 2 when findings reached --fail-on."
+    value: ${{ steps.run.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install swapsafe
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+
+        repo=tuan-nguyenduc/swapsafe
+        version="$INPUT_VERSION"
+        if [ "$version" = latest ]; then
+          version=$(curl -sSfL -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$repo/releases/latest" | jq -r .tag_name)
+        fi
+
+        os=$(uname -s | tr '[:upper:]' '[:lower:]')
+        arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+        archive="swapsafe_${version#v}_${os}_${arch}.tar.gz"
+        base="https://github.com/$repo/releases/download/$version"
+
+        tmp=$(mktemp -d)
+        curl -sSfL -o "$tmp/$archive" "$base/$archive"
+        curl -sSfL -o "$tmp/checksums.txt" "$base/checksums.txt"
+
+        # A tool that asks for cluster credentials should not run a binary it
+        # did not check.
+        (
+          cd "$tmp"
+          if command -v sha256sum >/dev/null; then
+            sha256sum --check --ignore-missing checksums.txt
+          else
+            shasum -a 256 --check --ignore-missing checksums.txt
+          fi
+        )
+
+        tar -xzf "$tmp/$archive" -C "$tmp" swapsafe
+        install -m 0755 "$tmp/swapsafe" "$RUNNER_TEMP/swapsafe"
+        rm -rf "$tmp"
+
+        # Deliberately not added to GITHUB_PATH: the next step is ours and can
+        # use the absolute path, so nothing in the caller's job changes.
+        echo "installed $version at $RUNNER_TEMP/swapsafe"
+
+    - name: Run swapsafe
+      id: run
+      shell: bash
+      env:
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_CANDIDATE: ${{ inputs.candidate }}
+        INPUT_INGRESS_FILE: ${{ inputs.ingress-file }}
+        INPUT_HTTPROUTE_FILE: ${{ inputs.httproute-file }}
+        INPUT_FROM_CLUSTER: ${{ inputs.from-cluster }}
+        INPUT_NAMESPACE: ${{ inputs.namespace }}
+        INPUT_SELECTOR: ${{ inputs.selector }}
+        INPUT_INGRESS_CLASS: ${{ inputs.ingress-class }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_JUNIT_FILE: ${{ inputs.junit-file }}
+        INPUT_ARGS: ${{ inputs.args }}
+      run: |
+        set -uo pipefail
+
+        args=(run
+          --baseline "$INPUT_BASELINE"
+          --candidate "$INPUT_CANDIDATE"
+          --fail-on "$INPUT_FAIL_ON"
+          --output table)
+
+        [ -n "$INPUT_SARIF_FILE" ]     && args+=(--output "sarif=$INPUT_SARIF_FILE")
+        [ -n "$INPUT_JUNIT_FILE" ]     && args+=(--output "junit=$INPUT_JUNIT_FILE")
+        [ -n "$INPUT_INGRESS_FILE" ]   && args+=(--ingress-file "$INPUT_INGRESS_FILE")
+        [ -n "$INPUT_HTTPROUTE_FILE" ] && args+=(--httproute-file "$INPUT_HTTPROUTE_FILE")
+        [ "$INPUT_FROM_CLUSTER" = true ] && args+=(--from-cluster)
+        [ -n "$INPUT_NAMESPACE" ]      && args+=(--namespace "$INPUT_NAMESPACE")
+        [ -n "$INPUT_SELECTOR" ]       && args+=(--selector "$INPUT_SELECTOR")
+        [ -n "$INPUT_INGRESS_CLASS" ]  && args+=(--ingress-class "$INPUT_INGRESS_CLASS")
+        # shellcheck disable=SC2206 -- deliberate word splitting, these are flags
+        [ -n "$INPUT_ARGS" ] && args+=($INPUT_ARGS)
+
+        "$RUNNER_TEMP/swapsafe" "${args[@]}" | tee "$RUNNER_TEMP/swapsafe-output.txt"
+        code=${PIPESTATUS[0]}
+
+        {
+          echo "sarif-file=$INPUT_SARIF_FILE"
+          echo "exit-code=$code"
+        } >> "$GITHUB_OUTPUT"
+
+        {
+          echo "## swapsafe"
+          echo
+          echo '```'
+          cat "$RUNNER_TEMP/swapsafe-output.txt"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+
+        exit "$code"
