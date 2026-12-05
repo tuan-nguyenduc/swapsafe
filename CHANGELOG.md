@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-05
+
+Reports that land where people already look: JUnit for the test tab, SARIF for Code Scanning,
+and an Action that wires both into a pull request.
+
 ### Added
 
 - A GitHub Action in `action/`, with an example workflow. It downloads the release, checks it
